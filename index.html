@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Chat Process</title>
+  <style>
+    :root{
+      --bg:#0f1724;--panel:#0b1220;--muted:#94a3b8;--accent:#7c3aed;--user:#0ea5a4;--bot:#111827;
+      --radius:14px;--glass: rgba(255,255,255,0.03);
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial;
+    }
+    *{box-sizing:border-box}
+    html,body{height:100%;margin:0;background:linear-gradient(180deg,#071028 0%, #001122 100%);color:#e6eef6}
+    .app{max-width:920px;margin:32px auto;padding:20px;border-radius:18px;background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));box-shadow:0 10px 30px rgba(2,6,23,0.6)}
+    header{display:flex;align-items:center;gap:12px}
+    header .logo{width:52px;height:52px;border-radius:10px;background:linear-gradient(135deg,var(--accent),#06b6d4);display:flex;align-items:center;justify-content:center;font-weight:700}
+    header h1{font-size:18px;margin:0}
+    header p{margin:0;color:var(--muted);font-size:13px}
+
+    .chat-wrap{display:grid;grid-template-rows:1fr auto;gap:12px;margin-top:18px}
+    .messages{height:520px;overflow:auto;padding:18px;border-radius:12px;background:linear-gradient(180deg, rgba(255,255,255,0.01), rgba(0,0,0,0.02));border:1px solid rgba(255,255,255,0.02)}
+    .messages .day-divider{display:flex;align-items:center;gap:8px;margin:18px 0;color:var(--muted);font-size:13px}
+    .messages .day-divider::before,.messages .day-divider::after{content:'';flex:1;height:1px;background:rgba(255,255,255,0.02)}
+
+    .msg{max-width:75%;padding:12px 14px;border-radius:12px;margin-bottom:12px;position:relative}
+    .msg.user{margin-left:auto;border-bottom-right-radius:4px;background:linear-gradient(90deg,var(--user),#06b6d4);color:#021;box-shadow:0 6px 18px rgba(14,165,164,0.08)}
+    .msg.bot{background:var(--glass);border:1px solid rgba(255, 255, 255, 0.02);color:var(--muted)}
+    .meta{display:flex;gap:8px;align-items:center;margin-bottom:6px}
+    .meta .name{font-weight:600;font-size:13px}
+    .meta .time{font-size:12px;color:var(--muted)}
+
+    .typing{display:inline-block;height:10px;vertical-align:middle}
+    .dot{display:inline-block;width:6px;height:6px;margin-right:4px;border-radius:50%;background:var(--muted);opacity:0.9;animation:blink 1.2s infinite}
+    .dot:nth-child(2){animation-delay:0.2s}.dot:nth-child(3){animation-delay:0.4s}
+    @keyframes blink{0%{opacity:0.15}50%{opacity:1}100%{opacity:0.15}}
+
+    .composer{display:flex;gap:10px;padding:12px;border-radius:12px;background:linear-gradient(180deg, rgba(255,255,255,0.01), rgba(0,0,0,0.02));align-items:center}
+    .composer textarea{flex:1;min-height:46px;max-height:160px;padding:10px;border-radius:10px;border:1px solid rgba(255,255,255,0.02);background:transparent;color:inherit;resize:none}
+    .controls{display:flex;gap:8px;align-items:center}
+    button{background:var(--accent);border:none;color:white;padding:10px 14px;border-radius:10px;cursor:pointer}
+    button.secondary{background:transparent;border:1px solid rgba(255,255,255,0.04);color:var(--muted)}
+
+    .small{font-size:12px;color:var(--muted)}
+    footer.note{margin-top:12px;color:var(--muted);font-size:12px}
+
+    /* Responsive */
+    @media (max-width:640px){.app{margin:12px;padding:12px}.messages{height:60vh}}
+  </style>
+</head>
+<body>
+  <div class="app" role="application" aria-label="Chat Process Application">
+    <header>
+      <div class="logo">CP</div>
+      <div>
+        <h1>Chat Process</h1>
+        <p class="small">Local, lightweight chat UI — saves history in your browser</p>
+      </div>
+    </header>
+
+    <main class="chat-wrap">
+      <section id="messages" class="messages" aria-live="polite"></section>
+
+      <div>
+        <div class="composer">
+          <textarea id="input" placeholder="Type a message or a command (try: /help, /clear)" aria-label="Message input"></textarea>
+          <div class="controls">
+            <button id="send">Send</button>
+            <button id="clear" class="secondary" title="Clear chat">Clear</button>
+          </div>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px">
+          <div class="small">Status: <span id="status">Idle</span></div>
+          <div class="small">Saved locally</div>
+        </div>
+      </div>
+    </main>
+
+    <footer class="note">Tip: This demo echoes or replies with smart canned responses. Use <code>/help</code> for commands.</footer>
+  </div>
+
+  <script>
+    // Simple chat process app functionality
+    const LS_KEY = 'chat_process_history_v1'
+    const messagesEl = document.getElementById('messages')
+    const inputEl = document.getElementById('input')
+    const sendBtn = document.getElementById('send')
+    const clearBtn = document.getElementById('clear')
+    const statusEl = document.getElementById('status')
+
+    // Load history from localStorage
+    let history = JSON.parse(localStorage.getItem(LS_KEY) || '[]')
+
+    function timeNow(){
+      const d = new Date();
+      return d.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})
+    }
+
+    function render(){
+      messagesEl.innerHTML = ''
+      let lastDay = null
+      history.forEach(item => {
+        const day = new Date(item.t).toDateString()
+        if(day !== lastDay){
+          const div = document.createElement('div')
+          div.className = 'day-divider'
+          div.textContent = day
+          messagesEl.appendChild(div)
+          lastDay = day
+        }
+
+        const el = document.createElement('div')
+        el.className = 'msg ' + (item.role === 'user' ? 'user' : 'bot')
+        const meta = document.createElement('div')
+        meta.className = 'meta'
+        const name = document.createElement('div')
+        name.className = 'name'
+        name.textContent = item.role === 'user' ? 'You' : 'Bot'
+        const time = document.createElement('div')
+        time.className = 'time'
+        time.textContent = new Date(item.t).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})
+        meta.appendChild(name)
+        meta.appendChild(time)
+        el.appendChild(meta)
+
+        const body = document.createElement('div')
+        body.className = 'body'
+        body.innerHTML = item.html || escapeHtml(item.text)
+        el.appendChild(body)
+        messagesEl.appendChild(el)
+      })
+      messagesEl.scrollTop = messagesEl.scrollHeight
+    }
+
+    function save(){
+      localStorage.setItem(LS_KEY, JSON.stringify(history))
+    }
+
+    function escapeHtml(str){
+      return String(str).replace(/[&<>"']/g, function(m){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":"&#39;"}[m]})
+    }
+
+    function pushMessage(role, text, html){
+      const item = {role, text, html: html||null, t: Date.now()}
+      history.push(item)
+      save()
+      render()
+    }
+
+    // Simple bot logic — extend as needed
+    async function botReply(userText){
+      // Show typing indicator
+      statusEl.textContent = 'Bot is typing...'
+      const typingEl = document.createElement('div')
+      typingEl.className = 'msg bot'
+      const meta = document.createElement('div')
+      meta.className = 'meta'
+      const name = document.createElement('div')
+      name.className = 'name'
+      name.textContent = 'Bot'
+      const time = document.createElement('div')
+      time.className = 'time'
+      time.textContent = timeNow()
+      meta.appendChild(name); meta.appendChild(time)
+      typingEl.appendChild(meta)
+      const dots = document.createElement('div')
+      dots.className = 'typing'
+      dots.innerHTML = '<span class="dot"></span><span class="dot"></span><span class="dot"></span>'
+      typingEl.appendChild(dots)
+      messagesEl.appendChild(typingEl)
+      messagesEl.scrollTop = messagesEl.scrollHeight
+
+      // fake delay based on message length
+      const delay = Math.min(1600 + userText.length * 30, 2800)
+      await new Promise(r=>setTimeout(r, delay))
+      // remove typing bubble
+      typingEl.remove()
+
+      // Simple command handling
+      const cmd = userText.trim().split(' ')[0].toLowerCase()
+      if(cmd === '/help'){
+        pushMessage('bot', '', `Commands:<br><b>/help</b> show commands<br><b>/clear</b> clear chat<br><b>/time</b> show server time<br><b>/echo &lt;text&gt;</b> echo text`)
+        statusEl.textContent = 'Idle'
+        return
+      }
+
+      if(cmd === '/time'){
+        pushMessage('bot', '', `Server time: <b>${new Date().toLocaleString()}</b>`)
+        statusEl.textContent = 'Idle'
+        return
+      }
+
+      if(cmd === '/echo'){
+        const rest = userText.trim().slice(5).trim() || '(nothing)'
+        pushMessage('bot', rest)
+        statusEl.textContent = 'Idle'
+        return
+      }
+
+      if(cmd === '/clear'){
+        history = []
+        save()
+        render()
+        statusEl.textContent = 'Idle'
+        return
+      }
+
+      // canned intelligent-ish responses
+      const lower = userText.toLowerCase()
+      if(/hello|hi|hey/.test(lower)){
+        pushMessage('bot', 'Hello! How can I help you today?')
+      } else if(/how are you/.test(lower)){
+        pushMessage('bot', "I'm a demo bot — always ready! 😊")
+      } else if(/(time|date)/.test(lower)){
+        pushMessage('bot', `Current time: ${new Date().toLocaleString()}`)
+      } else if(/(can you tell something| what are you doing)/.test(lower)){
+        pushMessage('bot', "some interesting today, looking weather beautiful...")
+      }else if(userText.trim().length === 0){
+        pushMessage('bot', "You sent an empty message — try typing something.")
+      } else if(/(can you tell something| what are you doing)/.test(lower)){
+        pushMessage('bot', "some interesting today, looking weather beautiful...")
+      } else {
+        // fallback: echo transformation
+        const reply = smartReply(userText)
+        pushMessage('bot', reply)
+      }
+      statusEl.textContent = 'Idle'
+    }
+
+    
+
+    function smartReply(text){
+      // tiny "smart" reply: if user asks a question, answer short; else reverse words
+      if(/[?]$/.test(text.trim())) return "That's a good question — I'm a demo, try /help for commands."
+      const words = text.split(/\s+/).slice(0,40)
+      if(words.length > 1) return words.reverse().join(' ')
+      return `You said: ${text}`
+    }
+
+    // Event handlers
+    sendBtn.addEventListener('click', ()=>{
+      const value = inputEl.value
+      if(!value) return
+      pushMessage('user', value)
+      inputEl.value = ''
+      inputEl.focus()
+      // trigger bot reply (do not await)
+      botReply(value)
+    })
+
+    inputEl.addEventListener('keydown', (e)=>{
+      if(e.key === 'Enter' && !e.shiftKey){
+        e.preventDefault(); sendBtn.click()
+      }
+    })
+
+    clearBtn.addEventListener('click', ()=>{
+      if(confirm('Clear entire chat history?')){
+        history = []
+        save()
+        render()
+      }
+    })
+
+    // init
+    render()
+    inputEl.focus()
+
+    // expose a global helper for debugging (optional)
+    window.CP = {history, pushMessage}
+  </script>
+</body>
+</html>
